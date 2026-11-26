@@ -125,6 +125,7 @@ body.scenic .noble .portrait{height:104px}
 .deck.back.t2{background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.18) 0 9deg,transparent 9deg 18deg),linear-gradient(165deg,#7a68b8,#40326f)}
 .acts{background:rgba(40,30,10,.12)}
 
+.ghb{position:absolute;left:3px;bottom:3px}
 .pan .board .card{min-height:112px}.pan .card .costs .gem{width:19px;height:19px}.pan .card .gem.wm{width:34px;height:34px}.pan .card .band b{font-size:15px}.pan .card .band .gem.big{width:22px;height:22px}
 
 .noble.pick{outline:3px solid var(--acc);cursor:pointer}
@@ -218,18 +219,18 @@ const mineTurn=()=>V.phase==='action'&&V.current===V.you;
 const nm=i=>esc(V.players[i].name)+(i===V.you?' (you)':'')+(st.seats[i]&&!st.seats[i].connected?' · away':'');
 function send(a){socket.emit('action',{action:a},r=>{if(!r.ok)flash(r.error)})}
 function cardHTML(cd,ctx){if(!cd||cd.hidden)return '<div class="card empty"></div>';
- const aff=ctx.opp?null:payment(V.players[V.you],cd),m=mineTurn()&&!ctx.opp;
+ const aff=ctx.opp?null:payment(V.players[V.you],cd,cd.goldHeld?1:0),m=mineTurn()&&!ctx.opp;
  const costs=C.filter(c=>cd.cost[c]).map(c=>gem(c,cd.cost[c],'sm')).join('');
  let act='';
  if(m)act='<div class="acts"><button '+(aff?'':'disabled')+' onclick="'+(ctx.r!==undefined?'doBuy({reservedIndex:'+ctx.r+'})':'doBuy({tier:'+ctx.t+',index:'+ctx.i+'})')+'">Buy</button>'+(ctx.r===undefined?'<button onclick="doHold('+ctx.t+','+ctx.i+')">Hold</button>':'')+'</div>';
- return '<div class="card t'+cd.tier+(aff?' aff':'')+'"><div class="band" style="background:linear-gradient(90deg,'+B[cd.color][1]+','+B[cd.color][2]+')"><b>'+(cd.points||'')+'</b>'+gem(cd.color,'','big')+'</div><div class="body"><div class="costs">'+costs+'</div><div class="art">'+gem(cd.color,'','wm')+'</div></div>'+act+'</div>'}
+ return '<div class="card t'+cd.tier+(aff?' aff':'')+'"><div class="band" style="background:linear-gradient(90deg,'+B[cd.color][1]+','+B[cd.color][2]+')"><b>'+(cd.points||'')+'</b>'+gem(cd.color,'','big')+'</div><div class="body"><div class="costs">'+costs+'</div><div class="art">'+gem(cd.color,'','wm')+(cd.goldHeld?'<span class="ghb" title="Gold for this card">'+gem('y','','sm')+'</span>':'')+'</div></div>'+act+'</div>'}
 function panel(i,side){const p=V.players[i],d=discounts(p),mine=i===V.you,disc=mine&&V.phase==='discard'&&V.current===i,sw=mine&&swapOn&&mineTurn();
  const toks=ALL.filter(c=>p.tokens[c]-(disc?(dis[c]||0):0)>0).map(c=>{const n=p.tokens[c]-(disc?(dis[c]||0):0),h=disc&&c!=='y'?'disTok':sw&&c!=='y'&&c!==sel[0]?'giveTok':'';return gem(c,n,'chip'+(h?' click':''),h?'onclick="'+h+'(\''+c+'\')"':'')}).join('')||'<i class="mut">no tokens</i>';
  const cards=C.filter(c=>d[c]).map(c=>gem(c,d[c],'sm')).join('')||'none';
  return '<div class="pan'+(side?' sd':'')+(i===V.current&&V.phase!=='over'?' act':'')+'"><div class="ph"><b>'+nm(i)+'</b><span class="pts">'+score(p)+' pts</span></div><div class="row">'+toks+'</div><div class="row mut">Discounts: '+cards+' &nbsp;Nobles: '+p.nobles.length+' &nbsp;Held: '+p.reserved.length+'</div>'+(!mine&&p.reserved.length?'<div class="board" style="grid-template-columns:repeat(3,1fr);margin-top:6px">'+p.reserved.map(cd=>cardHTML(cd,{opp:1})).join('')+'</div>':'')+'</div>'}
 function statusMsg(){if(errMsg)return esc(errMsg);if(!online)return 'Connection lost. Reconnecting…';
  if(V.phase==='over'){const sc=V.players.map((p,i)=>esc(V.players[i].name)+' '+score(p)).join(', ');
-  return (V.endedByStalemate?'Nobody could move, so the game ended. ':'')+(V.winners.length>1?'A draw between '+V.winners.map(i=>esc(V.players[i].name)).join(' and ')+'! ':(V.winners[0]===V.you?'You win! ':esc(V.players[V.winners[0]].name)+' wins! '))+'('+sc+')'}
+  return (V.endedByNoProgress?'Nobody bought or held a card for 20 rounds, so the game ended. ':V.endedByStalemate?'Nobody could move, so the game ended. ':'')+(V.winners.length>1?'A draw between '+V.winners.map(i=>esc(V.players[i].name)).join(' and ')+'! ':(V.winners[0]===V.you?'You win! ':esc(V.players[V.winners[0]].name)+' wins! '))+'('+sc+')'}
  if(V.current!==V.you)return 'Waiting for '+nm(V.current)+'…';
  if(V.phase==='discard')return 'You have more than 10 tokens. Tap '+(tokenCount(V.players[V.you])-MAX_TOKENS)+' of your gems to return (not gold), then confirm.';
  if(V.phase==='noble')return 'Several nobles qualify. Tap the one you want.';
@@ -255,7 +256,7 @@ function render(){const app=$('app');
   (top!=null?'<div class="a-top">'+panel(top)+'</div>':'')+(left!=null?'<div class="a-left">'+panel(left,1)+'</div>':'')+(right!=null?'<div class="a-right">'+panel(right,1)+'</div>':'')+
   '<div class="a-board"><div class="nobles">'+nob+'</div>'+rows+'<div class="bank">'+bank+'</div>'+bar+'</div>'+
   '<div class="a-bottom">'+panel(me)+(held?'<div class="mut">Your held cards</div>'+held:'')+'</div></div><div class="log">'+logs.map(esc).join('<br>')+'</div>'+
-  '<details><summary>How to play</summary><p>First to 15 points wins; the round finishes so turns are equal. On your turn do one thing: take 1, 2 or 3 different gems, take 2 of the same colour (if 4 or more are in the bank), hold a card (you get a gold wildcard; max 3 held), swap gems with the bank (take 1, or 2 of one colour if the pile has 4 or more, and give back the same number of your own gems; not gold, and not the colour you take), or buy a card. Cards you own give permanent discounts. Own enough cards for a noble and it visits you for 3 points. Keep 10 tokens at most; gold cannot be taken from the bank or returned. Cards with a green outline are ones you can afford now.</p></details>'}
+  '<details><summary>How to play</summary><p>First to 15 points wins; the round finishes so turns are equal. On your turn do one thing: take 1, 2 or 3 different gems, take 2 of the same colour (if 4 or more are in the bank), hold a card (you get one gold wildcard that works only for that held card and goes back to the bank when you buy it; max 3 held), swap gems with the bank (take 1, or 2 of one colour if the pile has 4 or more, and give back the same number of your own gems; not gold, and not the colour you take), or buy a card. Cards you own give permanent discounts. When you buy a card and own enough cards for a noble, it visits you for 3 points. Only one noble comes per turn, and a noble only visits on a turn when you buy a card. If two qualify, you choose one and the other can come on a later turn when you buy a card. Keep 10 tokens at most; gold cannot be taken from the bank or returned. Cards with a green outline are ones you can afford now.</p></details>'}
 /* ---------- actions ---------- */
 function pick(c){if(!mineTurn()||c==='y'||V.bank[c]<1)return;
  if(sel.length===2&&sel[0]===sel[1])sel=[c];

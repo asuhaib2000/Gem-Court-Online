@@ -67,6 +67,7 @@ details{margin-top:10px;font-size:13px;color:var(--mut)}
 .req{display:flex;flex-direction:column}
 .crest{width:36px;height:40px;margin:12px 2px 0 auto}
 .gb{padding:6px 8px}
+.ghb{position:absolute;left:3px;bottom:3px}
 .pan .board .card{min-height:112px}.pan .card .costs .gem{width:19px;height:19px}.pan .card .gem.wm{width:34px;height:34px}.pan .card .band b{font-size:15px}.pan .card .band .gem.big{width:22px;height:22px}
 .table{display:grid;gap:8px;grid-template-columns:1fr 1fr;grid-template-areas:"top top" "left right" "board board" "bottom bottom";align-items:start}
 .a-top{grid-area:top}.a-left{grid-area:left}.a-right{grid-area:right}.a-board{grid-area:board;min-width:0}.a-bottom{grid-area:bottom}
@@ -152,16 +153,16 @@ const pts=p=>p.cards.reduce((a,c)=>a+c.p,0)+p.nob.reduce((a,n)=>a+n.p,0);
 const total=p=>ALL.reduce((a,c)=>a+p.tok[c],0);
 function price(p,cd){const d=dsc(p),pay={w:0,u:0,g:0,r:0,k:0,y:0};let g=0;
  for(const c of C){const need=Math.max(0,(cd.cost[c]||0)-d[c]),use=Math.min(need,p.tok[c]);pay[c]=use;g+=need-use}
- if(g>p.tok.y)return null;pay.y=g;return pay}
+ if(g>(cd.gh?1:0))return null;pay.y=cd.gh?1:0;return pay}
 const friend=()=>S.mode==='friend',cur=()=>friend()?S.turn:0,pname=i=>friend()?'Player '+(i+1):i?(S.n>2?'Computer '+i:'Computer'):'You';
 function log(i,t){S.log.unshift(pname(i)+' '+t);S.log.length=Math.min(S.log.length,6)}
 function refill(t,i){S.board[t][i]=S.decks[t].shift()||null}
 function doBuy(i,cd,src){const p=S.P[i],pay=price(p,cd);ALL.forEach(c=>{p.tok[c]-=pay[c];S.bank[c]+=pay[c]});
  if(src.r!==undefined)p.res.splice(src.r,1);else refill(src.t,src.i);
- p.cards.push(cd);log(i,'bought a '+NAME[cd.c]+' card'+(cd.p?' ('+cd.p+' pts)':''))}
+ S.bought=1;S.stall=0;delete cd.gh;p.cards.push(cd);log(i,'bought a '+NAME[cd.c]+' card'+(cd.p?' ('+cd.p+' pts)':''))}
 function doRes(i,src){const p=S.P[i];let cd;
  if(src.deck)cd=S.decks[src.t].shift();else{cd=S.board[src.t][src.i];refill(src.t,src.i)}
- if(!cd)return;p.res.push(cd);if(S.bank.y>0){S.bank.y--;p.tok.y++}
+ if(!cd)return;S.stall=0;if(S.bank.y>0){S.bank.y--;p.tok.y++;cd.gh=1}p.res.push(cd);
  log(i,'held a tier '+TIER[src.t]+(src.deck?' card from the deck':' card'))}
 function doTake(i,cols){cols.forEach(c=>{S.bank[c]--;S.P[i].tok[c]++});log(i,'took '+cols.map(c=>NAME[c]).join(', '))}
 function takeOk(cols){const av=C.filter(c=>S.bank[c]>0).length;
@@ -171,17 +172,18 @@ function takeOk(cols){const av=C.filter(c=>S.bank[c]>0).length;
  return cols.length<=3&&cols.every(c=>C.includes(c)&&S.bank[c]>0)}
 function afterAct(i){S.passes=0;if(total(S.P[i])>10){if(i===0||friend()){S.phase='disc';S.msg='You have more than 10 tokens. Click your gems to return them (gold cannot be returned).';draw();return}aiDiscard(i)}endTurn(i)}
 function endTurn(i){const p=S.P[i],d=dsc(p);
- const k=S.nobles.findIndex(n=>Object.entries(n.req).every(([c,v])=>d[c]>=v));
+ const k=S.bought?S.nobles.findIndex(n=>Object.entries(n.req).every(([c,v])=>d[c]>=v)):-1;S.bought=0;
  if(k>=0){p.nob.push(S.nobles.splice(k,1)[0]);log(i,'received a noble (+3)')}
  if(pts(p)>=15)S.last=true;
  if((S.passes||0)>=S.n)return finish();
+ S.stall=(S.stall||0)+1;if(S.stall>=20*S.n){S.noprog=1;return finish()}
  if(i===S.n-1&&S.last)return finish();
  S.turn=(i+1)%S.n;S.phase='act';sel=[];swapOn=false;give=[];
  if(S.turn!==0&&!friend()){S.msg=pname(S.turn)+' is thinking…';draw();setTimeout(aiTurn,900)}
  else{S.msg=(friend()?pname(S.turn)+', your turn.':'Your turn.')+(S.last?' Final round: the game ends after this round.':'');S.cover=false;draw()}}
 function finish(){S.over=true;const sc=S.P.map(pts),best=Math.max(...sc);let w=S.P.map((_,i)=>i).filter(i=>sc[i]===best);
  const f=Math.min(...w.map(i=>S.P[i].cards.length));w=w.filter(i=>S.P[i].cards.length===f);
- S.msg=((S.passes||0)>=S.n?'Nobody can move, so the game ends. ':'')+(w.length>1?'A draw between '+w.map(pname).join(' and ')+'! ':(w[0]===0&&!friend()?'You win! ':pname(w[0])+' wins! '))+'('+S.P.map((_,i)=>pname(i)+' '+sc[i]).join(', ')+')';S.cover=false;draw()}
+ S.msg=(S.noprog?'Nobody bought or held a card for 20 rounds, so the game ends. ':(S.passes||0)>=S.n?'Nobody can move, so the game ends. ':'')+(w.length>1?'A draw between '+w.map(pname).join(' and ')+'! ':(w[0]===0&&!friend()?'You win! ':pname(w[0])+' wins! '))+'('+S.P.map((_,i)=>pname(i)+' '+sc[i]).join(', ')+')';S.cover=false;draw()}
 /* human actions */
 const mine=()=>(S.turn===0||friend())&&!S.over&&S.phase==='act';
 function pick(c){if(!mine()||c==='y'||S.bank[c]<1)return;
@@ -212,7 +214,7 @@ function giveBack(c){if(swapOn&&S.phase==='act')return giveTok(c);const k=cur();
 function targetNeed(p){const d=dsc(p);let best=null,bs=-1;
  [...S.board.flat().filter(Boolean),...p.res].forEach(cd=>{let def=0;const need={};
   need.q={};C.forEach(c=>{const n=Math.max(0,(cd.cost[c]||0)-d[c]-p.tok[c]);need[c]=n;need.q[c]=Math.max(0,(cd.cost[c]||0)-d[c]);def+=n});
-  def=Math.max(0,def-p.tok.y);const s=(cd.p*2+1.5)/(def+1);if(s>bs){bs=s;best=need}});
+  def=Math.max(0,def-(cd.gh?1:0));const s=(cd.p*2+1.5)/(def+1);if(s>bs){bs=s;best=need}});
  return best||{w:0,u:0,g:0,r:0,k:0}}
 function combos(a,k){if(!k)return[[]];if(a.length<k)return[];const[h,...t]=a;return[...combos(t,k-1).map(x=>[h,...x]),...combos(t,k)]}
 function aiDiscard(i){const p=S.P[i],need=targetNeed(p);
@@ -221,7 +223,7 @@ function aiTurn(){if(S.over||friend()||S.turn===0)return;const i=S.turn,p=S.P[i]
  const nb=c=>S.nobles.some(n=>n.req[c]&&n.req[c]>d[c])?3:0;
  S.board.forEach((row,t)=>row.forEach((cd,i)=>{if(!cd)return;
   if(price(p,cd))acts.push({a:'buy',t,i,cd,s:60+cd.p*12+nb(cd.c)});
-  if(p.res.length<3)acts.push({a:'res',t,i,s:2+(cd.p>=3?2:0)+(S.bank.y?1.5:0)})}));
+  if(p.res.length<1)acts.push({a:'res',t,i,s:1+(cd.p>=3?2:0)+(S.bank.y?1.5:0)})}));
  p.res.forEach((cd,r)=>{if(price(p,cd))acts.push({a:'buy',r,cd,s:62+cd.p*12+nb(cd.c)})});
  const av=C.filter(c=>S.bank[c]>0),over=n=>Math.max(0,total(p)+n-10)*2.5;
  [3,2].forEach(k=>combos(av,k).forEach(cols=>acts.push({a:'take',cols,s:cols.reduce((x,c)=>x+(need[c]>0?5:1),0)-over(cols.length)})));
@@ -280,7 +282,7 @@ function cardHTML(cd,ctx){if(!cd)return '<div class="card empty"></div>';
  if(m){act='<div class="acts"><button '+(aff?'':'disabled')+' onclick="'+(ctx.r!==undefined?'hBuy(0,0,'+ctx.r+')':'hBuy('+ctx.t+','+ctx.i+')')+'">Buy</button>'+
   (ctx.r===undefined?'<button onclick="hRes('+ctx.t+','+ctx.i+')">Hold</button>':'')+'</div>'}
  if(scenic)return '<div class="card sc t'+cd.t+(aff?' aff':'')+'"><div class="scene">'+scene(cd)+'</div><div class="scp">'+(cd.p||'')+'</div><div class="scc">'+costs+'</div><div class="scg">'+gem(cd.c,'','big')+'</div>'+act+'</div>';
- return '<div class="card t'+cd.t+(aff?' aff':'')+'"><div class="band" style="background:linear-gradient(90deg,'+B[cd.c][1]+','+B[cd.c][2]+')"><b>'+(cd.p||'')+'</b>'+gem(cd.c,'','big')+'</div><div class="body"><div class="costs">'+costs+'</div><div class="art">'+gem(cd.c,'','wm')+'</div></div>'+act+'</div>'}
+ return '<div class="card t'+cd.t+(aff?' aff':'')+'"><div class="band" style="background:linear-gradient(90deg,'+B[cd.c][1]+','+B[cd.c][2]+')"><b>'+(cd.p||'')+'</b>'+gem(cd.c,'','big')+'</div><div class="body"><div class="costs">'+costs+'</div><div class="art">'+gem(cd.c,'','wm')+(cd.gh?'<span class="ghb" title="Gold for this card">'+gem('y','','sm')+'</span>':'')+'</div></div>'+act+'</div>'}
 const hdr=()=>HEAD.replace('<option value="'+NP+'">','<option selected value="'+NP+'">');
 function panel(i,side){const p=S.P[i],d=dsc(p),disc=i===cur()&&S.phase==='disc',sw=i===cur()&&swapOn&&S.phase==='act';
  const toks=ALL.filter(c=>p.tok[c]).map(c=>gem(c,p.tok[c],'chip'+((disc||sw)&&c!=='y'?' click':''),(disc||sw)&&c!=='y'?'onclick="giveBack(\''+c+'\')"':'')).join('')||'<i class="mut">no tokens</i>';
@@ -302,6 +304,6 @@ function draw(){const m=mine();
   '<div class="a-board"><div class="nobles">'+nob+'</div>'+rows+'<div class="bank">'+bank+'</div>'+bar+'</div>'+
   '<div class="a-bottom">'+panel(cur())+(held?'<div class="mut">'+(friend()?pname(cur())+' held cards':'Your held cards')+'</div>'+held:'')+'</div></div>'+
   '<div class="log">'+S.log.join('<br>')+'</div>'+
-  '<details><summary>How to play</summary><p>2 to 4 players. First to 15 points wins; the round finishes so turns are equal. On your turn do one thing: take 1, 2 or 3 different gems, take 2 of the same colour (if 4 or more are in the bank), hold a card (you get a gold wildcard that cannot be returned; max 3 held), swap gems with the bank (take 1, or 2 of one colour if the pile has 4 or more, and give back the same number of your own gems; not gold, and not the colour you take), or buy a card. Cards you own give permanent discounts. Own enough cards for a noble and it visits you for 3 points. Keep 10 tokens at most. Cards with a green outline are ones you can afford now.</p></details>'}
+  '<details><summary>How to play</summary><p>2 to 4 players. First to 15 points wins; the round finishes so turns are equal. On your turn do one thing: take 1, 2 or 3 different gems, take 2 of the same colour (if 4 or more are in the bank), hold a card (you get one gold wildcard that works only for that held card and goes back to the bank when you buy it; it cannot be returned; max 3 held), swap gems with the bank (take 1, or 2 of one colour if the pile has 4 or more, and give back the same number of your own gems; not gold, and not the colour you take), or buy a card. Cards you own give permanent discounts. When you buy a card and own enough cards for a noble, it visits you for 3 points. Only one noble comes per turn, and a noble only visits on a turn when you buy a card. If two qualify, you get one and the other can come on a later turn when you buy a card. Keep 10 tokens at most. Cards with a green outline are ones you can afford now.</p></details>'}
 newGame();
 </script></body></html>
