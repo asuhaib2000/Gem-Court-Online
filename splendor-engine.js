@@ -8,9 +8,12 @@
  * The SERVER owns the real game state. Clients send an action, the server
  * calls applyAction(), then sends each player viewFor(state, seat).
  *
- * Gem colour codes: w = pearl, u = sapphire, g = emerald, r = ruby,
- *                   k = onyx,  y = gold (wildcard; it can never be taken from
- *                   the bank, swapped or returned)
+ * Gem colour codes: w = pearl, u = sapphire, g = emerald, r = ruby, k = onyx, y = gold.
+ * GOLD RULE: holding a card gives you one gold coin (if the bank has one). That gold is a
+ * wildcard for ANY colour, but ONLY for buying that held card (card.goldHeld = true). It is
+ * never used for face-up cards or other held cards. When you buy the held card its gold goes
+ * back to the bank, whether it was needed or not. Gold can never be taken from the bank,
+ * swapped or discarded.
  *
  * SETUP (scaled from a 4-player set, see setupFor(n)):
  *   gems per colour = round(7n/4)  -> 4 / 5 / 7   for 2 / 3 / 4 players
@@ -43,10 +46,15 @@
  *   'noble'   current player must pick one of state.pendingNobles
  *   'over'    game finished; see state.winners (and state.endedByStalemate)
  *
+ * NOBLES: a noble only visits at the end of a turn in which you BOUGHT a card, and you get
+ * at most one per turn. If two qualify you choose one (phase 'noble'); the other can only
+ * come on a later turn in which you buy a card (and only if you still qualify).
+ *
  * END OF GAME: when a player reaches 15 points the round is completed so
  * everyone has the same number of turns. Ties go to the fewest cards.
  * Stalemate rule: if every player passes in a row, the game ends at once and
- * the highest score wins.
+ * the highest score wins. Same if nobody buys or holds a card for 20 full rounds
+ * (state.endedByNoProgress).
  */
 
 export const COLORS = ['w', 'u', 'g', 'r', 'k'];
@@ -173,7 +181,10 @@ export function createGame(names, seed = Date.now() >>> 0) {
     pendingNobles: [],
     finalRound: false,
     passes: 0,
+    stall: 0,
+    boughtThisTurn: false,
     endedByStalemate: false,
+    endedByNoProgress: false,
     winners: null,
     lastEvent: null,
   };
@@ -190,7 +201,7 @@ export const score = (p) => p.cards.reduce((a, c) => a + c.points, 0) + p.nobles
 export const tokenCount = (p) => GEMS.reduce((a, g) => a + p.tokens[g], 0);
 
 /** What the player would pay for a card (tokens incl. gold), or null if unaffordable. */
-export function payment(p, card) {
+export function payment(p, card, goldAvail = 0) {
   const d = discounts(p);
   const pay = emptyTokens();
   let gold = 0;
@@ -200,7 +211,7 @@ export function payment(p, card) {
     pay[c] = use;
     gold += need - use;
   }
-  if (gold > p.tokens.y) return null;
+  if (gold > goldAvail) return null;
   pay.y = gold;
   return pay;
 }
@@ -225,7 +236,7 @@ export function getLegalActions(s) {
     if (p.reserved.length < MAX_RESERVED && s.decks[t].length) acts.push({ type: 'reserve', tier: t, fromDeck: true });
   }
   p.reserved.forEach((card, reservedIndex) => {
-    if (payment(p, card)) acts.push({ type: 'buy', reservedIndex });
+    if (payment(p, card, card.goldHeld ? 1 : 0)) acts.push({ type: 'buy', reservedIndex });
   });
   const avail = COLORS.filter((c) => s.bank[c] > 0);
   for (let k = 1; k <= 3; k++) combos(avail, k).forEach((colors) => acts.push({ type: 'takeGems', colors }));
@@ -335,11 +346,12 @@ function doAction(s, p, seat, a) {
         s.board[a.tier][a.index] = s.decks[a.tier].shift() || null;
         s.lastEvent = { player: seat, type: 'reserve', tier: a.tier, card };
       }
-      p.reserved.push(card);
       if (s.bank.y > 0) {
         s.bank.y--;
         p.tokens.y++;
+        card.goldHeld = true;
       }
+      p.reserved.push(card);
       break;
     }
     case 'buy': {
@@ -351,16 +363,19 @@ function doAction(s, p, seat, a) {
         if (!isInt(a.tier, 0, 2) || !isInt(a.index, 0, OPEN_PER_TIER - 1) || !s.board[a.tier][a.index]) return fail('No card there.');
         card = s.board[a.tier][a.index];
       }
-      const pay = payment(p, card);
-      if (!pay) return fail('You cannot afford that card.');
+      const goldUse = a.reservedIndex !== undefined && card.goldHeld ? 1 : 0;
+      const pay = payment(p, card, goldUse);
+      if (!pay) return fail('You cannot afford that card. (Gold only works for the held card that earned it.)');
+      pay.y = goldUse; // that card's gold goes back to the bank, used or not
       GEMS.forEach((g) => {
         p.tokens[g] -= pay[g];
         s.bank[g] += pay[g];
       });
       if (a.reservedIndex !== undefined) p.reserved.splice(a.reservedIndex, 1);
       else s.board[a.tier][a.index] = s.decks[a.tier].shift() || null;
-      p.cards.push(card);
-      s.lastEvent = { player: seat, type: 'buy', card };
+      const { goldHeld, ...plain } = card;
+      p.cards.push(plain);
+      s.lastEvent = { player: seat, type: 'buy', card: plain };
       break;
     }
     case 'pass': {
@@ -368,17 +383,21 @@ function doAction(s, p, seat, a) {
       if (!(legal.length === 1 && legal[0].type === 'pass')) return fail('You can only pass when you have no other move.');
       s.lastEvent = { player: seat, type: 'pass' };
       s.passes += 1;
-      return resolveNobles(s);
+      s.stall += 1;
+      return resolveNobles(s, false);
     }
     default:
       return fail('Choose: take gems, swap gems, hold a card, or buy a card.');
   }
   s.passes = 0;
+  if (a.type === 'buy' || a.type === 'reserve') s.stall = 0;
+  else s.stall += 1;
+  s.boughtThisTurn = a.type === 'buy';
   if (tokenCount(p) > MAX_TOKENS) {
     s.phase = 'discard';
     return ok(s);
   }
-  return resolveNobles(s);
+  return resolveNobles(s, s.boughtThisTurn);
 }
 
 function doDiscard(s, p, seat, a) {
@@ -398,7 +417,7 @@ function doDiscard(s, p, seat, a) {
     s.bank[g] += n;
   }
   s.lastEvent = { player: seat, type: 'discard', tokens: a.tokens };
-  return resolveNobles(s);
+  return resolveNobles(s, !!s.boughtThisTurn);
 }
 
 function doNoble(s, p, seat, a) {
@@ -414,7 +433,8 @@ function awardNoble(s, p, id, seat) {
   s.lastEvent.noble = id;
 }
 
-function resolveNobles(s) {
+function resolveNobles(s, check) {
+  if (!check) return ok(endTurn(s));
   const p = s.players[s.current];
   const d = discounts(p);
   const eligible = s.nobles.filter((n) => COLORS.every((c) => (n.req[c] || 0) <= d[c]));
@@ -434,6 +454,11 @@ function endTurn(s) {
   s.pendingNobles = [];
   if (s.passes >= s.numPlayers) {
     s.endedByStalemate = true;
+    finishGame(s);
+    return s;
+  }
+  if (s.stall >= 20 * s.numPlayers) {
+    s.endedByNoProgress = true;
     finishGame(s);
     return s;
   }
